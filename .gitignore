@@ -2,3 +2,6 @@
 .Rhistory
 *.Rcheck/
 *.tar.gz
+inst/doc
+/doc/
+/Meta/

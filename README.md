@@ -55,6 +55,9 @@ plot(fit, type = "hd")              # historical decomposition
 plot(fit, type = "counterfactual")  # realised vs. target-shock-only paths
 ```
 
+See `vignette("etvar")` for a full walkthrough, including how to interpret the
+objective and check robustness.
+
 Passing a vector of dates to `target_date` targets a window of events jointly.
 `start_date` and `end_date` restrict the sample used to estimate the
 reduced-form VAR.

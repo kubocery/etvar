@@ -1,0 +1,393 @@
+---
+title: "Introduction to etvar"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Introduction to etvar}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5,
+  out.width = "100%",
+  dpi = 96,
+  # The default Windows device distorts the colours of thin lines.
+  dev.args = if (.Platform$OS.type == "windows") list(type = "cairo")
+)
+```
+
+An event-targeted VAR (ETVAR) is an econometric method suitable for situations, 
+when a single piece of news (event) occurs during a short period of time 
+(one or several days), and is almost solely responsible for market movements at that time. 
+The ETVAR looks for the single structural shock that best explains how all
+variables moved on that day, and then uses the VAR to trace the shock's effects
+over time. The method was proposed by Pinter, Smets and Üslü (2025), who apply
+it to the US tariff announcement of April 2025.
+
+This vignette works through a similar application with the data that come with
+the package: fitting the model, judging the fit, reading the plots, targeting
+several event dates and checking robustness.
+
+## The method in brief
+
+The reduced-form VAR is
+
+$$
+y_t = c + A_1 y_{t-1} + \dots + A_p y_{t-p} + u_t,
+\qquad \operatorname{Var}(u_t) = \Sigma = L L',
+$$
+
+where $L$ is the lower Cholesky factor of $\Sigma$. The residuals are
+combinations of uncorrelated structural shocks with unit variance,
+
+$$
+u_t = A_0 \varepsilon_t, \qquad A_0 = -L Q,
+$$
+
+for some orthogonal matrix $Q$. The data alone cannot tell one $Q$ from
+another, so identification needs extra information.
+
+Here that information is the event. Let $q$ be the column of $Q$ that belongs
+to the target shock. For a candidate $q$, the model implies a change in every
+variable on the event date if only the target shock (and the deterministic
+component) had been at work. ETVAR chooses the $q$ that brings these implied
+changes $\Delta \hat{y}_{i,t}(q)$ as close as possible to the actual ones:
+
+$$
+\min_{q' q = 1} \; \sum_{t \in \text{events}} \sum_{i = 1}^{n}
+\frac{\left| \Delta \hat{y}_{i,t}(q) - \Delta y_{i,t} \right|}
+     {\operatorname{sd}(\Delta y_i)}.
+$$
+
+Two consequences are worth keeping in mind:
+
+* **Only the target shock is identified.** The remaining columns of $Q$ are
+  filled in by a fixed rule. The combined contribution of the other shocks is
+  meaningful, but the individual ones are not.
+* **The sign is a convention.** $q$ and $-q$ fit equally well. The package picks
+  the sign that makes the target shock positive on the first event date, so the
+  impulse responses move the way the data did on that day.
+
+## Data
+
+`etvar_example` holds seven daily US market series from January 2021 to May
+2025. The S&P 500, the VIX, the oil price and the exchange rate are in logs;
+yields and breakeven inflation are in percent.
+
+```{r data}
+library(etvar)
+
+data("etvar_example")
+str(etvar_example)
+
+y <- as.matrix(etvar_example[, -1])
+dates <- etvar_example$date
+```
+
+`etvar()` takes a numeric matrix with one column per variable and a vector of
+dates. The tariffs were announced on 2 April 2025 after US markets had closed,
+so the first reaction in daily closing prices is on 3 April. The event date is
+the day on which the news shows up in the data, not the day of the
+announcement.
+
+It is worth looking at that day before fitting anything. Dividing each change by
+the standard deviation of daily changes puts the variables on the scale that the
+objective uses:
+
+```{r event-day}
+changes <- diff(y)
+rownames(changes) <- format(dates[-1])
+
+round(changes["2025-04-03", ] / apply(changes, 2, sd), 1)
+```
+
+Share prices, short-term yields and oil fell, volatility jumped, and the dollar
+weakened against the euro. The term spread and the breakeven rate hardly moved 
+by their usual standards.
+
+## Fitting the model
+
+```{r fit}
+fit <- etvar(
+  data        = y,
+  dates       = dates,
+  target_date = "2025-04-03",
+  lags        = 8,
+  n_starts    = 4,
+  seed        = 1
+)
+
+summary(fit)
+```
+
+The optimiser searches over the `n - 1` angles that describe $q$. The objective
+can have local minima, so `n_starts` launches the search from several directions
+and keeps the best result; `seed` makes the random ones reproducible. It is good
+practice to check that the starts agree:
+
+```{r starts}
+starts <- fit$optimization$objective_by_start_stage
+aggregate(objective ~ start, data = starts, FUN = min)
+```
+
+If one start ends up clearly below the others, increase `n_starts`.
+
+### Interpreting the objective
+
+The objective is the total distance between implied and actual changes, in
+standard deviations, summed over variables and event dates. Here it is
+`r round(fit$objective, 2)` over seven variables, so the target shock reproduces
+the event day closely.
+
+With a single event date, a close fit is to be expected. ETVAR attributes the
+surprise of the event day to the target shock, so the estimated direction is
+almost the same as that of the day's orthogonalised residuals:
+
+```{r direction}
+event_row <- fit$target_obs - fit$var$lags
+z <- fit$var$eps[event_row, ]
+
+abs(sum(fit$target_direction * z)) / sqrt(sum(z^2))
+```
+
+A value of one means that the two directions coincide. The objective is thus best
+read as a check that the optimisation has worked. The interpretation of the shock
+rests on the choice of event: a day on which the news of interest dominated
+markets and little else happened. The size of the shock helps to judge this:
+
+```{r shock-size}
+fit$hd$errors_str[event_row, fit$shock_index]
+```
+
+Structural shocks have unit variance, so this is in standard deviations. A shock
+of this size is far outside the ordinary run of daily news.
+
+## Impulse responses
+
+`plot()` draws all the figures, and `type` selects which one. The impulse
+responses describe a positive shock of one standard deviation:
+
+```{r irfs, fig.height = 6, fig.alt = "Impulse responses of the seven variables to the target shock over 30 trading days, with 90 percent bootstrap bands. The S&P 500, one-year yield and oil fall, while the VIX and the dollar price of the euro rise."}
+ci <- compute_irf_confint(fit, level = 0.9, n_boot = 200, seed = 1)
+plot(fit, type = "irfs", irf_ci = ci, facet_ncol = 3)
+```
+
+The shock lowers share prices, the one-year yield and oil prices, raises the VIX
+and weakens the dollar. Horizon 0 is the day of the shock, and later horizons
+are trading days.
+
+The bands come from a residual bootstrap. We used 200 draws to keep this
+vignette quick to build; use more (the default is 500) for results you intend to
+report. Calling `compute_irf_confint()` once and passing the result as `irf_ci`
+avoids repeating the bootstrap for every plot. The rotation is held fixed across
+draws, so the bands reflect uncertainty about the VAR parameters but **not**
+uncertainty about the identification. They need not be centred on the estimates:
+OLS tends to understate the persistence of a VAR, and the bootstrap draws inherit
+this.
+
+A one-standard-deviation shock is often not the most natural unit. With
+`scaling_index = c(variable, shock, position)` the responses are divided by one
+of their elements, and `scaling_multiplier` sets the size. This expresses them
+relative to a shock that lowers the S&P 500 by one percent on impact:
+
+```{r irfs-scaled, fig.height = 3, fig.alt = "Impulse responses of the S&P 500, VIX and one-year yield, normalised so that the S&P 500 falls by one percent on impact."}
+plot(fit, type = "irfs", irf_ci = ci, variables = 1:3, facet_ncol = 3,
+     scaling_index = c(1, 1, 1), scaling_multiplier = -0.01,
+     title = "Responses to a shock that lowers the S&P 500 by 1%")
+```
+
+The band of the S&P 500 has no width at horizon 0 because every bootstrap draw is
+normalised in the same way.
+
+The numbers behind the plots are in `fit$irfs`, an array indexed by variable,
+shock and horizon.
+
+<!-- ## Variance decomposition -->
+
+<!-- The forecast error variance decomposition shows how much of the unpredictable -->
+<!-- movement in each variable the target shock accounts for, on average over the -->
+<!-- sample: -->
+
+<!-- ```{r fevd} -->
+<!-- fevd <- compute_fevd(fit) -->
+
+<!-- shares <- fevd$target[, c(1, 10, 30)] -->
+<!-- colnames(shares) <- paste("horizon", c(1, 10, 30)) -->
+<!-- round(shares, 2) -->
+<!-- ``` -->
+
+<!-- `plot(fit, type = "fevd")` shows the same shares at every horizon. They are -->
+<!-- highest for share prices and volatility and close to zero for the term spread -->
+<!-- and the breakeven rate. -->
+
+<!-- This also shows how to interpret the target shock. It is present on every day of -->
+<!-- a sample that starts in 2021, long before the tariffs. What the model identifies -->
+<!-- is a *type* of shock, one that moves markets in the same proportions as the -->
+<!-- tariff news did. On other dates the same pattern can have other causes. -->
+
+## Historical decomposition
+
+The historical decomposition splits the data into the contributions of the
+individual shocks. The plot separates the shock on the event date, the target
+shocks that followed it ("Continued shocks"), and everything else:
+
+```{r hd, fig.height = 6, fig.alt = "Stacked bars of the contributions of the event shock, later target shocks and other shocks to the S&P 500, VIX, one-year yield and oil price over the last 40 trading days, with the detrended data as a line and the event date marked in red."}
+plot(fit, type = "hd", variables = c(1, 2, 3, 5), x_break_every = 5)
+```
+
+The black line is the data net of the deterministic component, and the bars add
+up to it. "Other shocks" include target shocks from before the event.
+
+The components are stored in `fit$shock_contributions`. Because the VAR is
+linear, they reproduce the data exactly:
+
+```{r hd-sum}
+parts <- fit$shock_contributions
+
+total <- fit$hd$deterministic + parts$target_before + parts$target_event +
+  parts$target_rest + parts$others
+all.equal(total, y, check.attributes = FALSE)
+```
+
+The counterfactual plot answers a related question: which path would the
+variables have followed if the target shock had been the only one?
+
+```{r counterfactual, fig.height = 3.5, fig.alt = "Realised S&P 500 and VIX over the last 40 trading days compared with the paths implied by the target shock alone."}
+plot(fit, type = "counterfactual", variables = 1:2, x_date_breaks = "2 weeks")
+```
+
+The counterfactual includes the target shocks of the whole sample, not only
+those since the event. The two lines therefore differ in level even before 3
+April, and it is their movements that should be compared.
+
+Finally, the structural errors show when the target shock hit. We mark the event
+and two later dates on which tariffs were eased: the 90-day pause of 9 April and
+the truce between China and the US of 12 May.
+
+```{r errors, fig.height = 3.5, fig.alt = "Target structural errors over the last 60 trading days, with a large positive spike on 3 April 2025 and negative values at the 90-day pause and the China-US truce."}
+events <- as.Date(c("2025-04-03", "2025-04-09", "2025-05-12"))
+labels <- c("Tariffs", "Pause", "Truce")
+
+plot(fit, type = "errors", n_tail = 60, x_date_breaks = "2 weeks",
+     event_dates = events, event_labels = labels)
+```
+
+Only the first of the three dates was used to identify the shock. That it is
+large and *negative* on the two days on which tariffs were eased is thus some
+support for reading it as a tariff shock. Checks of this kind are a useful
+complement to the objective.
+
+## Targeting several dates
+
+If several days carried the same kind of news, pass them all to `target_date`.
+The deviations are then summed over the dates, and one direction has to explain
+all of them:
+
+```{r window}
+fit_window <- etvar(
+  data        = y,
+  dates       = dates,
+  target_date = events,
+  lags        = 8,
+  n_starts    = 4,
+  seed        = 1
+)
+
+fit_window
+```
+
+The objective is much higher than before, and not only because it sums over three
+days. A single direction can match one day almost perfectly, but it must
+compromise between three. The shocks on the event dates may have different signs
+and sizes:
+
+```{r window-shocks}
+window_rows <- fit_window$target_obs - fit_window$var$lags
+
+data.frame(
+  event  = labels,
+  single = round(fit$hd$errors_str[window_rows, 1], 1),
+  window = round(fit_window$hd$errors_str[window_rows, 1], 1)
+)
+```
+
+The estimated impact responses change as well:
+
+```{r window-impact}
+impact <- cbind(single = fit$irfs[, 1, 1], window = fit_window$irfs[, 1, 1])
+rownames(impact) <- fit$variable_names
+round(impact, 4)
+```
+
+The responses of the term spread and the exchange rate switch sign, while the
+others keep theirs. Conclusions about these two variables thus depend on which
+dates are treated as events. With several dates, the plots that split the target
+shock at the event use the first one.
+
+## Robustness
+
+Some of the choices above deserve a check in any application.
+
+**Estimation sample.** By default the event itself is part of the sample used to
+estimate the VAR. `start_date` and `end_date` restrict that sample, while the
+fitted VAR is still applied to all dates. Here we stop on the day before the
+event, and use the previous solution as the starting point to save time:
+
+```{r pre-event}
+fit_pre <- etvar(
+  data         = y,
+  dates        = dates,
+  target_date  = "2025-04-03",
+  lags         = 8,
+  end_date     = "2025-04-02",
+  start_angles = fit$theta
+)
+
+impact <- cbind(full = fit$irfs[, 1, 1], pre_event = fit_pre$irfs[, 1, 1])
+rownames(impact) <- fit$variable_names
+round(impact, 4)
+```
+
+The responses are slightly smaller, because a one-standard-deviation shock is
+smaller in a sample without the turbulent weeks after the event, but the picture
+is the same.
+
+**Lag length.** Refit with different values of `lags` and compare the impulse
+responses. The objective is not suited to choosing the lag length, since it measures
+the fit on the event date only.
+
+**Stability.** `summary()` reports the largest eigenvalue of the companion
+matrix. A value below one means that the VAR is stable and that the effects of
+shocks die out. Here it is close to one, as is common for asset prices in
+levels, so the effects fade slowly and responses at long horizons should be read
+with care.
+
+## Notes on the example
+
+The oil price and five-year breakeven inflation replace the copper price and the
+one-year inflation swap rate used in the paper, which are not freely available.
+The results are therefore not a replication. In particular, the shock lowers
+breakeven inflation here, whereas the paper finds that it raises short-term
+inflation expectations. See `?etvar_example` for details.
+
+The individual steps behind `etvar()` are available as separate functions:
+`estimate_var()`, `etvar_optimize()`, `compute_structural_irfs()` and
+`hist_decomposition_3d()`. A script that puts them together is installed with the
+package:
+
+```{r script, eval = FALSE}
+file.edit(system.file("examples", "replication.R", package = "etvar"))
+```
+
+## Reference
+
+Pinter, G., Smets, F. and Üslü, S. (2025). [Market whiplash after the 2025 tariff
+shock: an event-targeted VAR
+approach](https://www.bis.org/publications/working-paper-1282-market-whiplash-after-2025-tariff-shock-event-targeted-var-approach).
+*BIS Working Papers*, No. 1282. Bank for International Settlements.

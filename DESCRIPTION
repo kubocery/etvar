@@ -1,6 +1,6 @@
 Package: etvar
 Title: Event-Targeted Vector Autoregression
-Version: 0.1.0
+Version: 0.1.0.9000
 Authors@R:
     person("Jakub", "Cery", role = c("aut", "cre", "cph"),
            email = "jakub.cery@euba.sk")
@@ -16,6 +16,7 @@ Description: Estimates structural vector autoregressive (VAR) models identified
 License: MIT + file LICENSE
 URL: https://github.com/kubocery/etvar
 BugReports: https://github.com/kubocery/etvar/issues
+VignetteBuilder: knitr
 Encoding: UTF-8
 LazyData: true
 Language: en-GB
@@ -29,6 +30,8 @@ Imports:
     ggplot2 (>= 3.4.0),
     utils
 Suggests:
+    knitr,
+    rmarkdown,
     spelling,
     testthat (>= 3.1.5)
 Config/testthat/edition: 3
