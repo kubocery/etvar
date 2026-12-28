@@ -1,6 +1,6 @@
 Package: etvar
 Title: Event-Targeted Vector Autoregression
-Version: 0.1.0.9000
+Version: 0.1.1
 Authors@R:
     person("Jakub", "Cery", role = c("aut", "cre", "cph"),
            email = "jakub.cery@euba.sk")

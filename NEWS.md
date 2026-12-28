@@ -1,4 +1,4 @@
-# etvar (development version)
+# etvar 0.1.1
 
 * New vignette `vignette("etvar")` walks through a complete analysis: choosing
   and estimating the model, reading the plots, targeting several event dates and
