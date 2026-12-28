@@ -7,6 +7,7 @@ vignette. The R code and the example data are unchanged.
 
 * local Windows 11, R 4.6.1
 * local Windows 11, R 4.5.2 (without the tests)
+* win-builder, R-devel and R-release
 
 ## R CMD check results
 
